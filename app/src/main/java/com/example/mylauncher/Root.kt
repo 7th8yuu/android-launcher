@@ -31,14 +31,11 @@ fun LauncherRoot(s: LauncherState) {
     val screenH = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
 
     LauncherTheme(s.store) {
-        Box(Modifier.fillMaxSize().homeSwipe(s, screenH)) {
-            HomeLayer(s)
-            DrawerHost(s, screenH)
+        // Màn hình chính giờ là bàn bida: icon ứng dụng là những viên bi (xem PoolHome.kt).
+        Box(Modifier.fillMaxSize()) {
+            PoolHome(s)
             SpotlightLayer(s)
-            FolderLayer(s)
-            WidgetPicker(s)
             SettingsLayer(s)
-            MenuLayer(s)
             GhostLayer(s)
         }
     }

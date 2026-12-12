@@ -40,6 +40,7 @@ class MenuSpec(
 class LauncherState(val act: MainActivity) {
     val store = Store(act)
     val icons = IconProvider(act, store)
+    val pool = PoolGame(this)
     lateinit var uiScope: CoroutineScope
 
     var apps by mutableStateOf<List<AppEntry>>(emptyList())

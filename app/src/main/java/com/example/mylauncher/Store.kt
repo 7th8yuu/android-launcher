@@ -61,6 +61,8 @@ class Store(ctx: Context) {
     val aiModel = StrPref(sp, "ai_model", Ai.DEFAULT_MODEL)
     val swipeDownSearch = BoolPref(sp, "swipe_down_search", true)
     val onboarded = BoolPref(sp, "onboarded", false)
+    /** Các ứng dụng đang nằm ở ô riêng (đã đánh vào lỗ), mỗi khoá một dòng, mới nhất ở đầu. */
+    val potted = StrPref(sp, "potted", "")
 
     var iconVersion by mutableIntStateOf(0)
 

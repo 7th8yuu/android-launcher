@@ -3,3 +3,11 @@ build/
 local.properties
 *.iml
 .idea/
+
+# Khoá ký — tuyệt đối không commit
+*.jks
+*.keystore
+*.p12
+keystore/
+keys/
+keystore.base64.txt

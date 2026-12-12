@@ -15,9 +15,37 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: 8.7 }
+      - name: Nạp keystore từ GitHub Secrets
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "Đã nạp keystore cố định"
+          else
+            echo "::warning::Chưa có secret KEYSTORE_BASE64 -> ký bằng debug key ngẫu nhiên, KHÔNG cài đè được bản trước"
+          fi
       - name: Build debug APK
         shell: bash
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle assembleDebug --stacktrace 2>&1 | tee build.log
+      - name: In vân tay chữ ký APK
+        shell: bash
+        run: |
+          APKSIGNER=$(ls "${ANDROID_HOME:-/usr/local/lib/android/sdk}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1 || true)
+          for f in app/build/outputs/apk/debug/*.apk; do
+            echo "== $f"
+            if [ -n "$APKSIGNER" ]; then
+              "$APKSIGNER" verify --print-certs "$f" | grep -E "certificate (DN|SHA-256 digest)" || true
+            else
+              echo "(không tìm thấy apksigner)"
+            fi
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
