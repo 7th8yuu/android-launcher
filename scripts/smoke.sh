@@ -32,6 +32,19 @@ PY
 }
 tap_text()  { read -r X Y < <(find_text "$1"); if [ -n "$X" ]; then adb shell input tap "$X" "$Y"; echo "tapped '$1' at $X,$Y"; else echo "NOT FOUND: $1"; fi; }
 
+# Kéo thanh LỰC chính xác: DOWN ở x1, MOVE tới x2, (chụp ảnh nếu có), UP ở x2. `input swipe` trên máy ảo chậm chỉ gửi vài
+# sự kiện MOVE đầu nên lực luôn ~20%; motionevent cho vị trí thả tay đúng như mong muốn. Không có thì dùng swipe.
+power_shot() { # $1=x1 $2=x2 $3=y $4=tên ảnh chụp khi đang kéo (tuỳ chọn)
+  if adb shell input motionevent DOWN "$1" "$3" 2>/dev/null; then
+    adb shell input motionevent MOVE "$2" "$3"
+    [ -n "$4" ] && { sleep 0.6; shot "$4"; }
+    adb shell input motionevent UP "$2" "$3"
+  else
+    echo "motionevent không có, dùng swipe"
+    adb shell input swipe "$1" "$3" "$2" "$3" 700
+  fi
+}
+
 adb logcat -c
 
 # 0) Ứng dụng khởi động: Xin chào -> Quyền -> Mặc định -> Xong
@@ -61,6 +74,14 @@ fi
 
 TBL_TOP=$((H * 8 / 100)); TBL_H=$((H * 60 / 100)); MID_Y=$((TBL_TOP + TBL_H * 55 / 100))
 
+# 1b) Cú phá: bi trắng đánh thẳng lên vào ĐỈNH tam giác, lực tối đa, đánh giữa
+adb shell input tap "$SX" "$SY"; sleep 0.5
+power_shot "$PL" "$PR" "$PY" 02a_break_dragging
+sleep 0.5; shot 02a_break_0
+sleep 0.8; shot 02a_break_1
+sleep 6;   shot 02a_break_2
+tap_text "Xếp lại bàn"; sleep 2; shot 02a_break_reset
+
 # 2) Nút bi (vị trí đánh): chấm lên-phải (đẩy + xoáy phải), xuống-trái (kéo + xoáy trái), rồi về giữa
 BR=$((W * 4 / 100))
 adb shell input tap $((SX + BR)) $((SY - BR)); sleep 1; shot 02_spin_up_right
@@ -87,10 +108,11 @@ for plan in "R 28 up" "L 55 mid" "R 20 pull" "L 32 follow" "R 50 mid" "L 12 up";
   [ $i -eq 0 ] && shot 03c_aim_fine
   echo "swipe power bar $PL,$PY -> $PR,$PY (W=$W H=$H PX=$PX DX=$DX SX=$SX)" | tee -a out/swipes.txt
   if [ $i -eq 0 ]; then
-    adb shell input swipe "$PL" "$PY" "$PR" "$PY" 1800 &   # chụp giữa lúc đang kéo lực
-    sleep 1.1; shot 03d_dragging_power; wait
+    power_shot "$PL" "$PR" "$PY" 03d_dragging_power         # chụp giữa lúc đang kéo lực
+  elif [ $((i % 2)) -eq 1 ]; then
+    power_shot "$PL" $((PL + (PR - PL) * 6 / 10)) "$PY"      # lực ~60%
   else
-    adb shell input swipe "$PL" "$PY" "$PR" "$PY" 700      # kéo lực rồi thả
+    power_shot "$PL" "$PR" "$PY"                             # lực tối đa
   fi
   sleep 1.2; [ $i -le 1 ] && shot "04_moving_$i"
   sleep 4;   shot "05_after_shot_$i"

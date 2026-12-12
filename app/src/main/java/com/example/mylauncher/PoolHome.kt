@@ -891,7 +891,7 @@ private fun PowerBar(game: PoolGame, modifier: Modifier) {
         Text(
             if (p > 0f) "LỰC ${(p * 100f).roundToInt()}%" else "LỰC · thả để đánh",
             color = Color.White,
-            fontSize = 11.sp,
+            fontSize = if (p > 0f) 11.sp else 10.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             softWrap = false
