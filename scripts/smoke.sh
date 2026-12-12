@@ -69,7 +69,13 @@ for pt in "50 20" "30 30" "70 30" "20 45" "80 45" "50 35"; do
   AX=$((W * $1 / 100)); AY=$((TBL_TOP + TBL_H * $2 / 100))
   adb shell input tap "$AX" "$AY"; sleep 1
   [ $i -eq 0 ] && shot 03_aim
-  adb shell input swipe "$PL" "$PY" "$PR" "$PY" 700      # kéo lực rồi thả
+  echo "swipe power bar $PL,$PY -> $PR,$PY (W=$W H=$H PX=$PX DX=$DX)" | tee -a out/swipes.txt
+  if [ $i -eq 0 ]; then
+    adb shell input swipe "$PL" "$PY" "$PR" "$PY" 1800 &   # chụp giữa lúc đang kéo lực
+    sleep 1.1; shot 03b_dragging_power; wait
+  else
+    adb shell input swipe "$PL" "$PY" "$PR" "$PY" 700      # kéo lực rồi thả
+  fi
   sleep 1.2; [ $i -le 1 ] && shot "04_moving_$i"
   sleep 4;   shot "05_after_shot_$i"
   i=$((i + 1))

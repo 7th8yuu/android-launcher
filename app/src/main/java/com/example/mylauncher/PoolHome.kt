@@ -754,14 +754,19 @@ private fun PowerBar(game: PoolGame, modifier: Modifier) {
                     game.power = (down.position.x / w).coerceIn(0f, 1f)
                     down.consume()
                     var cancelled = false
+                    var moves = 0
+                    var lastX = down.position.x
                     while (true) {
                         val ev = awaitPointerEvent()
                         val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                         cancelled = ch.position.y < -slack || ch.position.y > h + slack
                         if (!ch.pressed) break
                         game.power = (ch.position.x / w).coerceIn(0f, 1f)
+                        lastX = ch.position.x
+                        moves++
                         ch.consume()
                     }
+                    android.util.Log.d("MyLauncher", "pool: bar down=${down.position.x.roundToInt()} last=${lastX.roundToInt()} w=${w.roundToInt()} moves=$moves cancelled=$cancelled")
                     if (cancelled) game.power = 0f
                     if (!cancelled) game.fire()
                 }
