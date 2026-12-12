@@ -1,0 +1,6 @@
+swipe power bar 99,608 -> 167,608 (W=320 H=640 PX=133 DX=219 SX=53)
+swipe power bar 99,608 -> 167,608 (W=320 H=640 PX=133 DX=219 SX=53)
+swipe power bar 99,608 -> 167,608 (W=320 H=640 PX=133 DX=219 SX=53)
+swipe power bar 99,608 -> 167,608 (W=320 H=640 PX=133 DX=219 SX=53)
+swipe power bar 99,608 -> 167,608 (W=320 H=640 PX=133 DX=219 SX=53)
+swipe power bar 99,608 -> 167,608 (W=320 H=640 PX=133 DX=219 SX=53)

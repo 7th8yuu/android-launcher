@@ -1,0 +1,17 @@
+12-12 14:06:17.125  2422  2422 D MyLauncher: pool: bar down=12 last=80 w=91 moves=1 cancelled=false
+12-12 14:06:17.127  2422  2422 D MyLauncher: pool: fire power=0.88 draw=-0.00 side=0.00 angle=-1.571
+12-12 14:06:17.317  2422  2422 D MyLauncher: pool: potted [com.google.android.apps.messaging/com.google.android.apps.messaging.ui.ConversationListActivity] tray=1
+12-12 14:06:17.633  2422  2422 D MyLauncher: pool: potted [com.android.stk/com.android.stk.StkMain] tray=2
+12-12 14:06:40.021  2422  2422 D MyLauncher: pool: bar down=12 last=12 w=91 moves=0 cancelled=false
+12-12 14:06:40.022  2422  2422 D MyLauncher: pool: fire power=0.13 draw=0.54 side=0.27 angle=-0.315
+12-12 14:06:49.451  2422  2422 D MyLauncher: pool: bar down=12 last=12 w=91 moves=0 cancelled=false
+12-12 14:06:49.452  2422  2422 D MyLauncher: pool: fire power=0.13 draw=-0.00 side=0.00 angle=-1.640
+12-12 14:06:58.311  2422  2422 D MyLauncher: pool: bar down=12 last=12 w=91 moves=0 cancelled=false
+12-12 14:06:58.312  2422  2422 D MyLauncher: pool: fire power=0.13 draw=-0.54 side=0.00 angle=-1.248
+12-12 14:07:07.011  2422  2422 D MyLauncher: pool: bar down=12 last=12 w=91 moves=0 cancelled=false
+12-12 14:07:07.012  2422  2422 D MyLauncher: pool: fire power=0.13 draw=0.27 side=-0.54 angle=-1.248
+12-12 14:07:15.401  2422  2422 D MyLauncher: pool: bar down=12 last=12 w=91 moves=0 cancelled=false
+12-12 14:07:15.401  2422  2422 D MyLauncher: pool: fire power=0.13 draw=-0.00 side=0.00 angle=0.030
+12-12 14:07:23.896  2422  2422 D MyLauncher: pool: bar down=12 last=12 w=91 moves=0 cancelled=false
+12-12 14:07:23.897  2422  2422 D MyLauncher: pool: fire power=0.13 draw=0.54 side=0.27 angle=0.030
+12-12 14:07:43.796  2422  2422 D MyLauncher: onBack menu=false folder=null spot=1.0 q='12+30' drawer=0.0 focus=false edit=false

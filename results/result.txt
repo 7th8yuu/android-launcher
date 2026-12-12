@@ -1,0 +1,9 @@
+OK: không có crash
+--- các cú đánh (góc ngắm / kéo-đẩy / xoáy ngang / lực) ---
+12-12 14:06:17.127  2422  2422 D MyLauncher: pool: fire power=0.88 draw=-0.00 side=0.00 angle=-1.571
+12-12 14:06:40.022  2422  2422 D MyLauncher: pool: fire power=0.13 draw=0.54 side=0.27 angle=-0.315
+12-12 14:06:49.452  2422  2422 D MyLauncher: pool: fire power=0.13 draw=-0.00 side=0.00 angle=-1.640
+12-12 14:06:58.312  2422  2422 D MyLauncher: pool: fire power=0.13 draw=-0.54 side=0.00 angle=-1.248
+12-12 14:07:07.012  2422  2422 D MyLauncher: pool: fire power=0.13 draw=0.27 side=-0.54 angle=-1.248
+12-12 14:07:15.401  2422  2422 D MyLauncher: pool: fire power=0.13 draw=-0.00 side=0.00 angle=0.030
+12-12 14:07:23.897  2422  2422 D MyLauncher: pool: fire power=0.13 draw=0.54 side=0.27 angle=0.030
