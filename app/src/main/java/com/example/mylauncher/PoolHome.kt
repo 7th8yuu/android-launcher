@@ -187,6 +187,7 @@ class PoolGame(private val s: LauncherState) {
         power = 0f
         if (p < 0.05f || running || engine.cue.potted || engine.anyMoving()) return
         engine.shoot(aimAngle, p, draw)
+        android.util.Log.d("MyLauncher", "pool: fire power=${"%.2f".format(p)} draw=${"%.2f".format(draw)} angle=${"%.2f".format(aimAngle)}")
         aimHitKey = null
         running = true
         haptic(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -201,6 +202,7 @@ class PoolGame(private val s: LauncherState) {
                 tray.remove(k)
                 tray.add(0, k)
             }
+            android.util.Log.d("MyLauncher", "pool: potted ${engine.newlyPotted.mapNotNull { it.key }} tray=${tray.size}")
             engine.newlyPotted.clear()
             persist()
             haptic(HapticFeedbackConstants.CONTEXT_CLICK)
@@ -663,11 +665,11 @@ private fun TrayRow(s: LauncherState, game: PoolGame, modifier: Modifier) {
         val apps = game.tray.mapNotNull { s.byKey[it] }
         if (apps.isEmpty()) {
             Text(
-                "Đánh bi vào lỗ: app rơi vào ô này\nChạm ô để mở · giữ ô để trả bi về bàn",
+                "Đánh bi vào lỗ → app rơi vào ô này.\nChạm: mở · Giữ: trả về bàn",
                 color = Color.White.copy(alpha = 0.55f),
-                fontSize = 11.sp,
-                lineHeight = 15.sp,
-                modifier = Modifier.padding(horizontal = 14.dp)
+                fontSize = 10.5.sp,
+                lineHeight = 14.sp,
+                modifier = Modifier.padding(horizontal = 12.dp)
             )
         } else {
             LazyRow(
@@ -781,10 +783,12 @@ private fun PowerBar(game: PoolGame, modifier: Modifier) {
         }
         val p = game.power
         Text(
-            if (p > 0f) "LỰC ${(p * 100f).roundToInt()}%" else "LỰC · thả tay để đánh",
+            if (p > 0f) "LỰC ${(p * 100f).roundToInt()}%" else "LỰC · thả để đánh",
             color = Color.White,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
@@ -818,27 +822,39 @@ private fun DrawBar(game: PoolGame, modifier: Modifier) {
             },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val v = game.draw
-            val mid = size.width / 2f
-            val x = (v + 1f) / 2f * size.width
-            val col = if (v < 0f) Color(0xFF4FC3F7) else Color(0xFFFFB74D)
-            drawRect(col.copy(alpha = 0.55f), topLeft = Offset(minOf(mid, x), 0f), size = Size(abs(x - mid), size.height))
-            drawLine(Color.White.copy(alpha = 0.5f), Offset(mid, size.height * 0.2f), Offset(mid, size.height * 0.8f), strokeWidth = 2f)
-            drawCircle(Color.White, radius = size.height * 0.2f, center = Offset(x, size.height / 2f))
-        }
         val v = game.draw
         val pct = (abs(v) * 100f).roundToInt()
-        Text(
-            when {
-                v < -0.05f -> "KÉO $pct%"
-                v > 0.05f -> "ĐẨY $pct%"
-                else -> "KÉO NHẸ"
-            },
-            color = Color.White,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold
-        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Text(
+                when {
+                    v < -0.05f -> "KÉO $pct%"
+                    v > 0.05f -> "ĐẨY $pct%"
+                    else -> "KÉO NHẸ"
+                },
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
+            )
+            Spacer(Modifier.height(4.dp))
+            Canvas(
+                Modifier
+                    .fillMaxWidth()
+                    .height(14.dp)
+            ) {
+                val d = game.draw
+                val mid = size.width / 2f
+                val rr = size.height * 0.42f
+                val x = ((d + 1f) / 2f * size.width).coerceIn(rr, size.width - rr)
+                val cy = size.height / 2f
+                val col = if (d < 0f) Color(0xFF4FC3F7) else Color(0xFFFFB74D)
+                drawLine(Color.White.copy(alpha = 0.3f), Offset(rr, cy), Offset(size.width - rr, cy), strokeWidth = 4f, cap = StrokeCap.Round)
+                drawLine(col, Offset(mid, cy), Offset(x, cy), strokeWidth = 4f, cap = StrokeCap.Round)
+                drawLine(Color.White.copy(alpha = 0.55f), Offset(mid, cy - rr), Offset(mid, cy + rr), strokeWidth = 2f)
+                drawCircle(Color.White, radius = rr, center = Offset(x, cy))
+            }
+        }
     }
 }
 
