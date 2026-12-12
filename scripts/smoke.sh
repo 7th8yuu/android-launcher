@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Smoke test: mở launcher bàn bida, ngắm + đánh vài cú bằng thanh LỰC, thử Spotlight / Cài đặt, chụp ảnh, kiểm tra crash.
+# Smoke test: mở launcher bàn bida, kéo ngang để ngắm, thanh KÉO NHẸ, nút bi vị trí đánh, đánh bằng thanh LỰC,
+# thử Spotlight / Cài đặt, chụp ảnh, kiểm tra crash.
 set -x
 mkdir -p out
 adb install -r apk/*.apk || { echo "INSTALL FAILED" > out/result.txt; exit 1; }
@@ -45,34 +46,49 @@ adb shell cmd package set-home-activity com.example.mylauncher/.MainActivity
 adb shell input keyevent KEYCODE_HOME
 sleep 8;  shot 01_home
 
-# Tìm vị trí 2 thanh điều khiển qua chữ trên thanh
+# Tìm vị trí các điều khiển qua chữ / mô tả trên màn hình
 read -r PX PY < <(find_text "LỰC")
 read -r DX DY < <(find_text "KÉO NHẸ")
-echo "power bar centre=$PX,$PY  draw bar centre=$DX,$DY"
+read -r SX SY < <(find_text "Vị trí đánh")
+echo "power bar centre=$PX,$PY  fine-aim bar centre=$DX,$DY  spin ball centre=$SX,$SY"
 if [ -n "$PX" ] && [ -n "$DX" ]; then
   D=$((DX - PX))
   PL=$((PX - D * 4 / 10)); PR=$((PX + D * 4 / 10))   # ~ 7% .. 93% bề rộng thanh lực
 else
-  PL=$((W * 15 / 100)); PR=$((W * 45 / 100)); PY=$((H * 94 / 100)); DX=$((W * 62 / 100)); DY=$PY
+  PL=$((W * 20 / 100)); PR=$((W * 50 / 100)); PY=$((H * 94 / 100)); DX=$((W * 74 / 100)); DY=$PY
 fi
+[ -z "$SX" ] && SX=$((W * 10 / 100)) && SY=$PY
 
-# 2) Chỉnh thanh KÉO NHẸ sang phải (đẩy) rồi sang trái (kéo)
-adb shell input tap $((DX + (DX - PX) / 3)) "$DY"; sleep 1; shot 02_draw_follow
-adb shell input tap $((DX - (DX - PX) / 3)) "$DY"; sleep 1; shot 02b_draw_pull
-adb shell input tap "$DX" "$DY"; sleep 1
+TBL_TOP=$((H * 8 / 100)); TBL_H=$((H * 60 / 100)); MID_Y=$((TBL_TOP + TBL_H * 55 / 100))
 
-# 3) Ngắm vào các điểm khác nhau trên bàn rồi đánh bằng thanh LỰC (thả tay là bắn)
-TBL_TOP=$((H * 8 / 100)); TBL_H=$((H * 60 / 100))
+# 2) Nút bi (vị trí đánh): chấm lên-phải (đẩy + xoáy phải), xuống-trái (kéo + xoáy trái), rồi về giữa
+BR=$((W * 4 / 100))
+adb shell input tap $((SX + BR)) $((SY - BR)); sleep 1; shot 02_spin_up_right
+adb shell input tap $((SX - BR)) "$((SY + BR))"; sleep 1; shot 02b_spin_down_left
+
+# 3) Ngắm bằng cách KÉO NGANG trên bàn (chạm không còn đặt hướng), tinh chỉnh bằng thanh KÉO NHẸ, rồi đánh bằng thanh LỰC
+adb shell input tap $((W * 20 / 100)) "$MID_Y"; sleep 1; shot 03_tap_must_not_aim
+adb shell input swipe $((W * 30 / 100)) "$MID_Y" $((W * 62 / 100)) "$MID_Y" 500; sleep 1; shot 03b_drag_right
 i=0
-for pt in "50 20" "30 30" "70 30" "20 45" "80 45" "50 35"; do
-  set -- $pt
-  AX=$((W * $1 / 100)); AY=$((TBL_TOP + TBL_H * $2 / 100))
-  adb shell input tap "$AX" "$AY"; sleep 1
-  [ $i -eq 0 ] && shot 03_aim
-  echo "swipe power bar $PL,$PY -> $PR,$PY (W=$W H=$H PX=$PX DX=$DX)" | tee -a out/swipes.txt
+for plan in "R 28 up" "L 55 mid" "R 20 pull" "L 32 follow" "R 50 mid" "L 12 up"; do
+  set -- $plan
+  DXP=$((W * $2 / 100))
+  if [ "$1" = "R" ]; then X1=$((W * 25 / 100)); X2=$((X1 + DXP)); else X1=$((W * 75 / 100)); X2=$((X1 - DXP)); fi
+  adb shell input swipe "$X1" "$MID_Y" "$X2" "$MID_Y" 450; sleep 0.6
+  # tinh chỉnh: kéo thanh KÉO NHẸ một đoạn dài (chỉ xoay vài độ)
+  adb shell input swipe $((DX - W * 6 / 100)) "$DY" $((DX + W * 6 / 100)) "$DY" 500; sleep 0.6
+  case "$3" in
+    up)     adb shell input tap $((SX + BR / 2)) $((SY - BR)) ;;
+    pull)   adb shell input tap "$SX" $((SY + BR)) ;;
+    follow) adb shell input tap $((SX - BR)) $((SY - BR / 2)) ;;
+    mid)    adb shell input tap "$SX" "$SY" ;;
+  esac
+  sleep 0.6
+  [ $i -eq 0 ] && shot 03c_aim_fine
+  echo "swipe power bar $PL,$PY -> $PR,$PY (W=$W H=$H PX=$PX DX=$DX SX=$SX)" | tee -a out/swipes.txt
   if [ $i -eq 0 ]; then
     adb shell input swipe "$PL" "$PY" "$PR" "$PY" 1800 &   # chụp giữa lúc đang kéo lực
-    sleep 1.1; shot 03b_dragging_power; wait
+    sleep 1.1; shot 03d_dragging_power; wait
   else
     adb shell input swipe "$PL" "$PY" "$PR" "$PY" 700      # kéo lực rồi thả
   fi
@@ -91,7 +107,7 @@ adb shell input keyevent KEYCODE_BACK; sleep 2; shot 07b_settings_back
 tap_text "Xếp lại bàn"; sleep 2; shot 08_rerack
 
 # 5) Mở ứng dụng bằng cách giữ ngón tay lên một viên bi (icon phóng to) rồi quay lại
-adb shell input swipe $((W / 2)) $((TBL_TOP + TBL_H * 22 / 100)) $((W / 2)) $((TBL_TOP + TBL_H * 22 / 100)) 900
+adb shell input swipe $((W / 2)) $((TBL_TOP + TBL_H * 34 / 100)) $((W / 2)) $((TBL_TOP + TBL_H * 34 / 100)) 900
 sleep 0.3; shot 09_launching_a
 sleep 3; shot 09_launching_b
 adb shell input keyevent KEYCODE_HOME
@@ -107,3 +123,5 @@ if grep -E "FATAL EXCEPTION|AndroidRuntime: Process: com.example.mylauncher" out
   exit 1
 fi
 echo "OK: không có crash" > out/result.txt
+echo "--- các cú đánh (góc ngắm / kéo-đẩy / xoáy ngang / lực) ---" >> out/result.txt
+grep "pool: fire" out/mylauncher_log.txt >> out/result.txt || echo "(không có cú đánh nào)" >> out/result.txt

@@ -14,7 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -81,6 +81,8 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,22 +91,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Màn hình chính dạng bàn bida 9:16: mỗi ứng dụng là một viên bi (icon app), vật lý do [PoolEngine] mô phỏng.
  *
  * Cách chơi:
- *  - Chạm / kéo trên bàn để ngắm (đường ngắm hiện điểm chạm và hướng bi bị đánh bay đi).
- *  - Thanh KÉO NHẸ: chỉnh xoáy bi trắng (trái = kéo, bi trắng lùi lại sau va chạm; phải = đẩy, bi trắng chạy theo).
+ *  - KÉO NGANG trên bàn để xoay hướng ngắm (không phải chạm đâu ngắm đó): kéo sang phải = xoay phải.
+ *  - Thanh KÉO NHẸ: cũng kéo ngang nhưng xoay cực nhỏ, để tinh chỉnh đường ngắm.
+ *  - Nút hình BI (VỊ TRÍ ĐÁNH): kéo chấm đỏ trên viên bi trắng. Lên = đẩy (bi trắng chạy theo), xuống = kéo
+ *    (bi trắng lùi lại), trái / phải = xoáy ngang (effet, bi rẽ khi chạm băng).
  *  - Thanh LỰC: chạm / kéo để chọn lực rồi THẢ TAY là đánh. Kéo ra xa khỏi thanh rồi thả để huỷ.
  *  - Bi rơi vào lỗ không biến mất: nó vào dãy ô riêng bên dưới. Chạm ô để mở app, giữ ô để trả bi về bàn.
  *  - Giữ ngón tay lên một viên bi trên bàn để mở thẳng app đó.
+ *  - Càng nhiều app thì bi càng nhỏ; các bi xếp thành khối tam giác, app dùng nhiều nhất ở đỉnh (sát bi trắng).
  */
 @Stable
 class PoolGame(private val s: LauncherState) {
@@ -115,8 +122,24 @@ class PoolGame(private val s: LauncherState) {
     var frame by mutableIntStateOf(0)
     var aimAngle by mutableFloatStateOf(-1.5707964f)
     var power by mutableFloatStateOf(0f)
+
+    /** Vị trí đánh trên bi trắng, trong đĩa đơn vị: tipX > 0 = bên phải, tipY < 0 = phía trên (đẩy). Tối đa [TIP_MAX]. */
+    var tipX by mutableFloatStateOf(0f)
+    var tipY by mutableFloatStateOf(0f)
+
     /** -1 = kéo mạnh, 0 = đánh giữa, +1 = đẩy mạnh. */
-    var draw by mutableFloatStateOf(0f)
+    val draw: Float get() = (-tipY / TIP_MAX).coerceIn(-1f, 1f)
+
+    /** -1 = xoáy trái, 0 = không, +1 = xoáy phải. */
+    val side: Float get() = (tipX / TIP_MAX).coerceIn(-1f, 1f)
+
+    /** Cuộn của thước thanh KÉO NHẸ (dp) và độ lệch đã tinh chỉnh trong lần kéo hiện tại (radian). */
+    var fineScroll by mutableFloatStateOf(0f)
+    var fineDelta by mutableFloatStateOf(0f)
+    var fineActive by mutableStateOf(false)
+
+    /** Đã từng xoay hướng ngắm chưa (ẩn dòng gợi ý). */
+    var aimTouched by mutableStateOf(false)
     var running by mutableStateOf(false)
     var aimHitKey by mutableStateOf<String?>(null)
     var rackTick by mutableIntStateOf(0)
@@ -144,15 +167,16 @@ class PoolGame(private val s: LauncherState) {
         }
     }
 
-    /** Xếp bàn lại theo danh sách app hiện có ([ordered]: dùng nhiều nhất đứng đầu). */
-    fun relayout(w: Float, h: Float, ordered: List<String>) {
+    /** Xếp bàn lại theo danh sách app hiện có ([ordered]: dùng nhiều nhất đứng đầu = đỉnh tam giác). */
+    fun relayout(w: Float, h: Float, ordered: List<String>, cornerCap: Float, sideCap: Float) {
         val valid = ordered.toHashSet()
         val keep = tray.filter { it in valid }
         tray.clear()
         tray.addAll(keep)
-        engine.layout(w, h, ordered, keep)
+        engine.layout(w, h, ordered, keep, cornerCap, sideCap)
         power = 0f
         running = false
+        aimAngle = -1.5707964f
         persist()
         recomputeAim()
     }
@@ -163,13 +187,39 @@ class PoolGame(private val s: LauncherState) {
         rackTick++
     }
 
-    fun aimAt(wx: Float, wy: Float) {
-        val c = engine.cue
-        val dx = wx - c.x
-        val dy = wy - c.y
-        if (dx * dx + dy * dy < 6f) return
-        aimAngle = atan2(dy, dx)
+    /** Xoay hướng ngắm thêm [dRad] radian (kéo ngang: dương = xoay sang phải / theo chiều kim đồng hồ). */
+    fun nudgeAim(dRad: Float) {
+        if (running || engine.cue.potted) return
+        var a = aimAngle + dRad
+        if (a > PI_F) a -= 2f * PI_F else if (a < -PI_F) a += 2f * PI_F
+        aimAngle = a
+        aimTouched = true
         recomputeAim()
+    }
+
+    /** Kéo ngang trên bàn: [dxDp] dp → xoay thô. */
+    fun coarseDrag(dxDp: Float) = nudgeAim(dxDp * COARSE_RAD_PER_DP)
+
+    /** Thanh KÉO NHẸ: [dxDp] dp → xoay cực nhỏ. */
+    fun fineDrag(dxDp: Float) {
+        if (running || engine.cue.potted) return
+        val d = dxDp * FINE_RAD_PER_DP
+        fineScroll += dxDp
+        fineDelta += d
+        nudgeAim(d)
+    }
+
+    fun setTip(x: Float, y: Float) {
+        var nx = x
+        var ny = y
+        val l = sqrt(nx * nx + ny * ny)
+        if (l < TIP_DEAD) {
+            nx = 0f; ny = 0f
+        } else if (l > TIP_MAX) {
+            nx *= TIP_MAX / l; ny *= TIP_MAX / l
+        }
+        tipX = nx
+        tipY = ny
     }
 
     fun recomputeAim() {
@@ -186,8 +236,8 @@ class PoolGame(private val s: LauncherState) {
         val p = power
         power = 0f
         if (p < 0.05f || running || engine.cue.potted || engine.anyMoving()) return
-        engine.shoot(aimAngle, p, draw)
-        android.util.Log.d("MyLauncher", "pool: fire power=${"%.2f".format(p)} draw=${"%.2f".format(draw)} angle=${"%.2f".format(aimAngle)}")
+        engine.shoot(aimAngle, p, draw, side)
+        android.util.Log.d("MyLauncher", "pool: fire power=${"%.2f".format(p)} draw=${"%.2f".format(draw)} side=${"%.2f".format(side)} angle=${"%.3f".format(aimAngle)}")
         aimHitKey = null
         running = true
         haptic(HapticFeedbackConstants.KEYBOARD_TAP)
@@ -225,15 +275,46 @@ class PoolGame(private val s: LauncherState) {
         recomputeAim()
     }
 
-    fun openFromTable(b: PoolBall, rPx: Float) {
+    fun openFromTable(b: PoolBall, rPx: Float, rail: Float, minHalfPx: Float) {
         val k = b.key ?: return
         val app = s.byKey[k] ?: return
-        val rail = 1.8f * rPx
         val cx = origin.x + rail + b.x * rPx
         val cy = origin.y + rail + b.y * rPx
+        val hr = max(rPx, minHalfPx)
         haptic(HapticFeedbackConstants.LONG_PRESS)
-        s.launch(app, Rect(cx - rPx, cy - rPx, cx + rPx, cy + rPx))
+        s.launch(app, Rect(cx - hr, cy - hr, cx + hr, cy + hr))
     }
+
+    companion object {
+        const val PI_F = 3.1415927f
+
+        /** Xoay hướng ngắm khi kéo ngang trên bàn: radian cho mỗi dp. */
+        const val COARSE_RAD_PER_DP = 0.006f
+
+        /** Thanh KÉO NHẸ: radian cho mỗi dp (nhỏ hơn ~12 lần so với kéo trên bàn). */
+        const val FINE_RAD_PER_DP = 0.0005f
+
+        /** Vị trí đánh: lệch tối đa khỏi tâm bi (tỉ lệ bán kính bi) và vùng chết quanh tâm. */
+        const val TIP_MAX = 0.85f
+        const val TIP_DEAD = 0.12f
+    }
+}
+
+/** Kích thước bàn theo px cho số app [n]: bán kính bi, độ dày viền, kích thước sân (đơn vị bán kính) và vòng bắt của lỗ. */
+private class TableGeo(
+    val r: Float, val rail: Float, val wU: Float, val hU: Float, val capC: Float, val capS: Float
+)
+
+private fun tableGeo(tw: Float, th: Float, n: Int, d: Float): TableGeo {
+    val railMin = 13f * d
+    val railMax = 26f * d
+    val pocketMin = 17f * d
+    val r = PoolEngine.fitRadius(tw, th, n, 3.5f * d, 22f * d, railMin, railMax, pocketMin)
+    val rail = PoolEngine.railFor(r, railMin, railMax)
+    return TableGeo(
+        r, rail, (tw - 2f * rail) / r, (th - 2f * rail) / r,
+        PoolEngine.cornerCapFor(r, pocketMin), PoolEngine.sideCapFor(r, pocketMin)
+    )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -254,7 +335,7 @@ fun PoolHome(s: LauncherState) {
             val totalW = constraints.maxWidth.toFloat()
             val totalH = constraints.maxHeight.toFloat()
             val margin = 6f * dens.density
-            val panelMin = 132f * dens.density
+            val panelMin = 138f * dens.density
             var tw = totalW - 2f * margin
             var th = tw * 16f / 9f
             if (th > totalH - panelMin) {
@@ -280,13 +361,14 @@ private fun PoolTable(s: LauncherState, game: PoolGame, tw: Float, th: Float, mo
     val dens = LocalDensity.current
     val visible = remember(s.apps, s.store.hidden) { s.apps.filter { it.key !in s.store.hidden } }
     val sig = remember(visible) { visible.mapTo(HashSet()) { it.key }.hashCode() }
-    val rPx = remember(visible.size, tw, th) {
-        PoolEngine.fitRadius(tw, th, visible.size, 9f * dens.density, 22f * dens.density)
-    }
-    val rail = 1.8f * rPx
-    val wU = (tw - 2f * rail) / rPx
-    val hU = (th - 2f * rail) / rPx
-    val spritePx = (2f * rPx).roundToInt().coerceIn(32, 192)
+    val d = dens.density
+    // Càng nhiều app thì bi càng nhỏ (xem PoolEngine.radiusCap); viền bàn và lỗ có kích thước tối thiểu theo dp.
+    val geo = remember(visible.size, tw, th, d) { tableGeo(tw, th, visible.size, d) }
+    val rPx = geo.r
+    val rail = geo.rail
+    val wU = geo.wU
+    val hU = geo.hU
+    val spritePx = (2f * rPx).roundToInt().coerceIn(20, 192)
 
     // Xếp lại bàn khi tập ứng dụng / kích thước thay đổi (không xếp lại chỉ vì thứ tự dùng thay đổi).
     LaunchedEffect(sig, (wU * 50f).toInt(), (hU * 50f).toInt(), game.rackTick) {
@@ -295,7 +377,7 @@ private fun PoolTable(s: LauncherState, game: PoolGame, tw: Float, th: Float, mo
         val ordered = visible
             .sortedWith(compareByDescending<AppEntry> { counts[it.key] ?: 0 }.thenBy { it.label.lowercase() })
             .map { it.key }
-        game.relayout(wU, hU, ordered)
+        game.relayout(wU, hU, ordered, geo.capC, geo.capS)
     }
 
     // Vẽ sẵn sprite bi (icon app cắt tròn + bóng cầu) ở nền.
@@ -336,27 +418,43 @@ private fun PoolTable(s: LauncherState, game: PoolGame, tw: Float, th: Float, mo
         modifier
             .clipToBounds()
             .onGloballyPositioned { game.origin = it.positionInWindow() }
-            .pointerInput(rPx) {
+            .pointerInput(rPx, rail) {
+                // Giữ ngón tay lên một viên bi để mở app. Chạm không còn đặt hướng ngắm.
                 detectTapGestures(
-                    onTap = { o -> game.aimAt((o.x - rail) / rPx, (o.y - rail) / rPx) },
                     onLongPress = { o ->
-                        val b = game.engine.ballAt((o.x - rail) / rPx, (o.y - rail) / rPx, 2.3f)
-                        if (b != null) game.openFromTable(b, rPx)
+                        val reach = max(2.3f, 20f * density / rPx)
+                        val b = game.engine.ballAt((o.x - rail) / rPx, (o.y - rail) / rPx, reach)
+                        if (b != null) game.openFromTable(b, rPx, rail, 14f * density)
                     }
                 )
             }
-            .pointerInput(rPx) {
-                detectDragGestures(
-                    onDragStart = { o -> game.aimAt((o.x - rail) / rPx, (o.y - rail) / rPx) },
-                    onDrag = { change, _ ->
+            .pointerInput(Unit) {
+                // Kéo NGANG = xoay hướng ngắm theo quãng đường kéo (tương đối), không phụ thuộc chạm ở đâu.
+                detectHorizontalDragGestures(
+                    onDragStart = { },
+                    onHorizontalDrag = { change, dx ->
                         change.consume()
-                        game.aimAt((change.position.x - rail) / rPx, (change.position.y - rail) / rPx)
+                        game.coarseDrag(dx / density)
                     }
                 )
             }
     ) {
-        TableSurface(rPx)
-        BallsLayer(game, rPx)
+        TableSurface(rPx, rail, geo.capC, geo.capS)
+        BallsLayer(game, rPx, rail)
+
+        // Gợi ý cách ngắm (biến mất sau lần xoay hướng đầu tiên).
+        if (!game.aimTouched && !game.running) {
+            Text(
+                "‹  kéo ngang để xoay hướng ngắm  ›",
+                color = Color.White.copy(alpha = 0.6f),
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = with(dens) { (rail * 0.5f).toDp() } + 6.dp)
+                    .background(Color(0x66000000), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 9.dp, vertical = 3.dp)
+            )
+        }
 
         // Tên ứng dụng của viên bi đang được ngắm.
         val key = game.aimHitKey
@@ -396,11 +494,10 @@ private fun PoolTable(s: LauncherState, game: PoolGame, tw: Float, th: Float, mo
 
 /** Mặt bàn tĩnh: khung gỗ, băng, nỉ, 6 lỗ. Không đọc state nên chỉ vẽ một lần. */
 @Composable
-private fun TableSurface(rPx: Float) {
+private fun TableSurface(rPx: Float, rail: Float, capC: Float, capS: Float) {
     Canvas(Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
-        val rail = 1.8f * rPx
         val corner = rail * 0.8f
         drawRoundRect(
             brush = Brush.verticalGradient(listOf(Color(0xFF86532A), Color(0xFF5A3219), Color(0xFF3C2212))),
@@ -456,7 +553,7 @@ private fun TableSurface(rPx: Float) {
         val px = floatArrayOf(rail, rail + pw, rail, rail + pw, rail, rail + pw)
         val py = floatArrayOf(rail, rail, rail + ph / 2f, rail + ph / 2f, rail + ph, rail + ph)
         for (i in 0 until 6) {
-            val r = if (i < 2 || i > 3) rPx * 1.7f else rPx * 1.6f
+            val r = (if (i < 2 || i > 3) capC else capS) * rPx * 0.78f
             val c = Offset(px[i], py[i])
             drawCircle(Color(0xFFB8924F), radius = r * 1.06f, center = c)
             drawCircle(
@@ -470,13 +567,14 @@ private fun TableSurface(rPx: Float) {
 
 /** Lớp động: bi, đường ngắm, gậy. Đọc game.frame nên vẽ lại mỗi khung hình khi có chuyển động. */
 @Composable
-private fun BallsLayer(game: PoolGame, rPx: Float) {
+private fun BallsLayer(game: PoolGame, rPx: Float, rail: Float) {
     Canvas(Modifier.fillMaxSize()) {
         @Suppress("UNUSED_VARIABLE")
         val tick = game.frame
         val eng = game.engine
-        val rail = 1.8f * rPx
         val d = density
+        // Bi rất nhỏ thì nét vẽ phụ (đường ngắm, gậy) vẫn phải đủ to để nhìn rõ.
+        val sk = max(rPx, 6.5f * d)
 
         // bóng đổ
         for (b in eng.balls) {
@@ -558,7 +656,7 @@ private fun BallsLayer(game: PoolGame, rPx: Float) {
                 drawLine(
                     color = Color(0xFFFFD54F),
                     start = Offset(hx, hy),
-                    end = Offset(hx + a.tx * rPx * 6f, hy + a.ty * rPx * 6f),
+                    end = Offset(hx + a.tx * max(rPx * 6f, 36f * d), hy + a.ty * max(rPx * 6f, 36f * d)),
                     strokeWidth = 2.5f * d,
                     cap = StrokeCap.Round
                 )
@@ -566,7 +664,7 @@ private fun BallsLayer(game: PoolGame, rPx: Float) {
                     drawLine(
                         color = Color(0xFF81D4FA).copy(alpha = 0.85f),
                         start = Offset(gx, gy),
-                        end = Offset(gx + a.cx * rPx * 3.5f, gy + a.cy * rPx * 3.5f),
+                        end = Offset(gx + a.cx * max(rPx * 3.5f, 22f * d), gy + a.cy * max(rPx * 3.5f, 22f * d)),
                         strokeWidth = 2f * d,
                         cap = StrokeCap.Round
                     )
@@ -574,15 +672,15 @@ private fun BallsLayer(game: PoolGame, rPx: Float) {
             }
 
             // gậy bida: kéo lùi theo thanh lực
-            val gap = rPx * 1.6f + game.power * 7f * rPx
+            val gap = rPx * 1.6f + game.power * 7f * sk
             val tx = cx - dx * gap
             val ty = cy - dy * gap
             fun seg(from: Float, to: Float, color: Color, width: Float) {
                 drawLine(
                     color = color,
-                    start = Offset(tx - dx * from * rPx, ty - dy * from * rPx),
-                    end = Offset(tx - dx * to * rPx, ty - dy * to * rPx),
-                    strokeWidth = width * rPx
+                    start = Offset(tx - dx * from * sk, ty - dy * from * sk),
+                    end = Offset(tx - dx * to * sk, ty - dy * to * sk),
+                    strokeWidth = width * sk
                 )
             }
             seg(0f, 0.7f, Color(0xFF4FC3F7), 0.42f)
@@ -615,11 +713,13 @@ private fun PoolPanel(s: LauncherState, game: PoolGame, modifier: Modifier) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .height(42.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .height(46.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                PowerBar(game, Modifier.weight(1.25f).fillMaxHeight())
-                DrawBar(game, Modifier.weight(1f).fillMaxHeight())
+                SpinBall(game, Modifier.size(46.dp))
+                PowerBar(game, Modifier.weight(1.35f).fillMaxHeight())
+                FineAimBar(game, Modifier.weight(1f).fillMaxHeight())
             }
         }
         Spacer(Modifier.width(8.dp))
@@ -760,9 +860,10 @@ private fun PowerBar(game: PoolGame, modifier: Modifier) {
                         val ev = awaitPointerEvent()
                         val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                         cancelled = ch.position.y < -slack || ch.position.y > h + slack
-                        if (!ch.pressed) break
+                        // Sự kiện nhấc tay (UP) cũng mang vị trí cuối cùng: dùng nó để lực khớp với chỗ thả tay.
                         game.power = (ch.position.x / w).coerceIn(0f, 1f)
                         lastX = ch.position.x
+                        if (!ch.pressed) break
                         moves++
                         ch.consume()
                     }
@@ -798,9 +899,12 @@ private fun PowerBar(game: PoolGame, modifier: Modifier) {
     }
 }
 
-/** Thanh KÉO NHẸ: chỉnh xoáy bi trắng. Trái = kéo (bi lùi sau va chạm), giữa = đánh thẳng, phải = đẩy (bi chạy theo). */
+/**
+ * Thanh KÉO NHẸ: kéo ngang trái / phải để xoay hướng ngắm một góc CỰC NHỎ (mỗi dp chỉ ~0.03°),
+ * dùng sau khi đã kéo thô trên bàn. Thước vạch cuộn theo ngón tay; khi đang kéo hiện góc đã chỉnh thêm.
+ */
 @Composable
-private fun DrawBar(game: PoolGame, modifier: Modifier) {
+private fun FineAimBar(game: PoolGame, modifier: Modifier) {
     Box(
         modifier
             .clip(RoundedCornerShape(14.dp))
@@ -808,33 +912,30 @@ private fun DrawBar(game: PoolGame, modifier: Modifier) {
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    val w = size.width.toFloat()
-                    fun setFrom(x: Float) {
-                        var v = (x / w).coerceIn(0f, 1f) * 2f - 1f
-                        if (abs(v) < 0.08f) v = 0f
-                        game.draw = v
-                    }
-                    setFrom(down.position.x)
                     down.consume()
+                    game.fineActive = true
+                    game.fineDelta = 0f
+                    var lastX = down.position.x
                     while (true) {
                         val ev = awaitPointerEvent()
                         val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        val dx = ch.position.x - lastX
+                        lastX = ch.position.x
+                        if (dx != 0f) game.fineDrag(dx / density)
                         if (!ch.pressed) break
-                        setFrom(ch.position.x)
                         ch.consume()
                     }
+                    game.fineActive = false
                 }
             },
         contentAlignment = Alignment.Center
     ) {
-        val v = game.draw
-        val pct = (abs(v) * 100f).roundToInt()
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Text(
-                when {
-                    v < -0.05f -> "KÉO $pct%"
-                    v > 0.05f -> "ĐẨY $pct%"
-                    else -> "KÉO NHẸ"
+                if (game.fineActive) {
+                    "%+.2f°".format(java.util.Locale.US, Math.toDegrees(game.fineDelta.toDouble()))
+                } else {
+                    "‹ KÉO NHẸ ›"
                 },
                 color = Color.White,
                 fontSize = 11.sp,
@@ -846,19 +947,90 @@ private fun DrawBar(game: PoolGame, modifier: Modifier) {
             Canvas(
                 Modifier
                     .fillMaxWidth()
-                    .height(14.dp)
+                    .height(16.dp)
             ) {
-                val d = game.draw
+                val step = 7f * density
+                val shift = game.fineScroll * density / step
+                val base = floor(shift)
+                val frac = shift - base
+                val idx0 = base.toInt()
                 val mid = size.width / 2f
-                val rr = size.height * 0.42f
-                val x = ((d + 1f) / 2f * size.width).coerceIn(rr, size.width - rr)
                 val cy = size.height / 2f
-                val col = if (d < 0f) Color(0xFF4FC3F7) else Color(0xFFFFB74D)
-                drawLine(Color.White.copy(alpha = 0.3f), Offset(rr, cy), Offset(size.width - rr, cy), strokeWidth = 4f, cap = StrokeCap.Round)
-                drawLine(col, Offset(mid, cy), Offset(x, cy), strokeWidth = 4f, cap = StrokeCap.Round)
-                drawLine(Color.White.copy(alpha = 0.55f), Offset(mid, cy - rr), Offset(mid, cy + rr), strokeWidth = 2f)
-                drawCircle(Color.White, radius = rr, center = Offset(x, cy))
+                val n = (size.width / step).toInt() + 2
+                for (k in -1..n) {
+                    val x = (frac + k) * step
+                    if (x < 0f || x > size.width) continue
+                    val id = k - idx0
+                    val tall = Math.floorMod(id, 5) == 0
+                    val fade = (1f - abs(x - mid) / mid).coerceIn(0f, 1f)
+                    val hh = if (tall) size.height * 0.42f else size.height * 0.26f
+                    drawLine(
+                        Color.White.copy(alpha = 0.18f + 0.6f * fade),
+                        Offset(x, cy - hh),
+                        Offset(x, cy + hh),
+                        strokeWidth = if (tall) 2.2f else 1.5f,
+                        cap = StrokeCap.Round
+                    )
+                }
+                drawLine(Color(0xFFFFD54F), Offset(mid, 0f), Offset(mid, size.height), strokeWidth = 2.5f, cap = StrokeCap.Round)
             }
+        }
+    }
+}
+
+/**
+ * Nút hình BI: chọn VỊ TRÍ ĐÁNH trên bi trắng bằng cách chạm / kéo chấm đỏ.
+ * Lên = đẩy (bi chạy theo), xuống = kéo (bi lùi lại), trái / phải = xoáy ngang. Chạm gần tâm để về đánh giữa.
+ */
+@Composable
+private fun SpinBall(game: PoolGame, modifier: Modifier) {
+    Box(
+        modifier
+            .semantics { contentDescription = "Vị trí đánh" }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val c = size.width / 2f
+                    fun put(p: Offset) = game.setTip((p.x - c) / c, (p.y - c) / c)
+                    put(down.position)
+                    down.consume()
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        put(ch.position)
+                        if (!ch.pressed) break
+                        ch.consume()
+                    }
+                }
+            }
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val r = size.width / 2f
+            val c = Offset(r, r)
+            val d = density
+            // viền + thân bi trắng (có bóng cầu)
+            drawCircle(Color(0x55FFFFFF), radius = r, center = c)
+            val br = r - 2f * d
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(Color(0xFFFFFFFA), Color(0xFFE9EAE2), Color(0xFFB9BDB2)),
+                    center = Offset(c.x - br * 0.3f, c.y - br * 0.35f),
+                    radius = br * 1.5f
+                ),
+                radius = br,
+                center = c
+            )
+            // vòng giới hạn + chữ thập
+            val lim = br * PoolGame.TIP_MAX
+            drawCircle(Color(0x33000000), radius = lim, center = c, style = Stroke(width = 1f * d))
+            drawLine(Color(0x2E000000), Offset(c.x - br, c.y), Offset(c.x + br, c.y), strokeWidth = 1f * d)
+            drawLine(Color(0x2E000000), Offset(c.x, c.y - br), Offset(c.x, c.y + br), strokeWidth = 1f * d)
+            // chấm đỏ = điểm gậy chạm
+            val tip = Offset(c.x + game.tipX * br, c.y + game.tipY * br)
+            val dr = br * 0.2f
+            drawCircle(Color(0x66000000), radius = dr + 1.5f * d, center = Offset(tip.x + 0.8f * d, tip.y + 1.2f * d))
+            drawCircle(Color(0xFFE53935), radius = dr, center = tip)
+            drawCircle(Color(0xAAFFFFFF), radius = dr * 0.35f, center = Offset(tip.x - dr * 0.3f, tip.y - dr * 0.35f))
         }
     }
 }

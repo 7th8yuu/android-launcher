@@ -2,7 +2,6 @@ package com.example.mylauncher
 
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -20,8 +19,11 @@ import kotlin.math.sqrt
  *    (u giảm với gia tốc 3.5 * a_trượt: 1 phần cho vận tốc, 2.5 phần cho xoay). u == 0: bi LĂN, chỉ chịu lực cản lăn.
  *  - Nhờ vậy cú "kéo" (xoay ngược) làm bi trắng chạy lùi sau khi va, cú "đẩy" (xoay thuận) làm bi trắng chạy theo.
  *  - Va chạm bi-bi: xung lượng dọc đường nối tâm, hệ số đàn hồi ~0.96, xoay giữ nguyên rồi ma sát nỉ xử lý tiếp.
+ *    Nếu bi có xoáy ngang (sz) thì có thêm ma sát tiếp tuyến nhỏ giữa hai bi (bi bị đánh bị "ném" lệch đi chút ít).
  *  - Va băng: đàn hồi giảm nhẹ theo tốc độ; trạng thái lăn được giữ nguyên sau khi bật lại.
+ *    Xoáy ngang (sz, "effet") ma sát với băng nên làm bi lệch dọc theo băng: đánh bên phải thì rẽ phải sau khi chạm băng.
  *  - 6 lỗ (4 góc + 2 giữa): tâm bi lọt vào vòng bắt của lỗ thì rơi xuống.
+ *  - Các bi xếp thành khối TAM GIÁC, đỉnh quay về phía bi trắng; app dùng nhiều nhất nằm ở đỉnh.
  */
 class PoolBall(val id: Int, val key: String?) {
     var x = 0f
@@ -30,6 +32,8 @@ class PoolBall(val id: Int, val key: String?) {
     var vy = 0f
     var sx = 0f
     var sy = 0f
+    /** Xoáy ngang (quanh trục thẳng đứng) dạng tốc độ bề mặt. > 0 = ngược chiều kim đồng hồ trên màn hình = đánh bên PHẢI. */
+    var sz = 0f
     var potted = false
     var pocket = -1
     /** 0..1: hoạt ảnh rơi xuống lỗ (1 = xong). */
@@ -86,10 +90,14 @@ class PoolEngine {
     // ------------------------------------------------------------------
 
     /**
-     * Xếp lại bàn. [keys]: khoá các ứng dụng, phần tử đầu = dùng nhiều nhất (được đặt ở hàng sát bi trắng).
+     * Xếp lại bàn. [keys]: khoá các ứng dụng, phần tử đầu = dùng nhiều nhất (đứng ở ĐỈNH tam giác, sát bi trắng).
      * [pottedKeys]: những ứng dụng đang nằm ở ô riêng (không có trên bàn).
+     * [cornerCap] / [sideCap]: bán kính vòng bắt của lỗ góc / lỗ giữa (đơn vị bán kính bi).
      */
-    fun layout(w: Float, h: Float, keys: List<String>, pottedKeys: Collection<String>) {
+    fun layout(
+        w: Float, h: Float, keys: List<String>, pottedKeys: Collection<String>,
+        cornerCap: Float = 2.25f, sideCap: Float = 2.05f
+    ) {
         this.w = w
         this.h = h
         balls.clear()
@@ -97,8 +105,8 @@ class PoolEngine {
         cueScratch = false
         acc = 0f
         val rim = 0f
-        val cr = 2.25f
-        val sr = 2.05f
+        val cr = cornerCap
+        val sr = sideCap
         pocketX[0] = rim; pocketY[0] = rim; pocketR[0] = cr
         pocketX[1] = w - rim; pocketY[1] = rim; pocketR[1] = cr
         pocketX[2] = rim; pocketY[2] = h * 0.5f; pocketR[2] = sr
@@ -113,12 +121,11 @@ class PoolEngine {
 
         val pottedSet = pottedKeys.toHashSet()
         val onTable = keys.filter { it !in pottedSet }
-        val gap = spacingFor(onTable.size, w, h)
-        val pos = rackPositions(onTable.size, w, gap)
+        val pos = rackPositions(onTable.size, w, h)
         var id = 1
         for (i in onTable.indices) {
             val b = PoolBall(id++, onTable[i])
-            val p = pos[onTable.size - 1 - i]
+            val p = pos[i]
             b.x = p.first
             b.y = p.second
             balls.add(b)
@@ -141,7 +148,7 @@ class PoolEngine {
         val spot = findFreeSpot(w * 0.5f, h * 0.52f)
         b.x = spot.first
         b.y = spot.second
-        b.vx = 0f; b.vy = 0f; b.sx = 0f; b.sy = 0f
+        b.vx = 0f; b.vy = 0f; b.sx = 0f; b.sy = 0f; b.sz = 0f
         b.potted = false
         b.pocket = -1
         b.sinkT = 1f
@@ -173,8 +180,9 @@ class PoolEngine {
      * @param angle hướng đánh (radian, hệ toạ độ bàn: x sang phải, y xuống dưới)
      * @param power 0..1
      * @param draw -1..1: -1 = kéo mạnh (xoáy ngược, bi trắng chạy lùi), 0 = đánh giữa, +1 = đẩy mạnh (xoáy thuận, bi trắng chạy theo)
+     * @param side -1..1: -1 = đánh bên trái tâm bi, 0 = giữa, +1 = đánh bên phải (xoáy ngang / effet)
      */
-    fun shoot(angle: Float, power: Float, draw: Float) {
+    fun shoot(angle: Float, power: Float, draw: Float, side: Float = 0f) {
         if (cue.potted || anyMoving()) return
         val p = power.coerceIn(0f, 1f)
         val speed = maxSpeed * p.pow(1.3f)
@@ -188,6 +196,7 @@ class PoolEngine {
         val k = 1.25f * draw.coerceIn(-1f, 1f)
         cue.sx = -k * dy * ref
         cue.sy = k * dx * ref
+        cue.sz = side.coerceIn(-1f, 1f) * ref
     }
 
     /** Dự đoán điểm chạm đầu tiên của bi trắng theo hướng [angle]. */
@@ -278,7 +287,14 @@ class PoolEngine {
     }
 
     private fun integrate(b: PoolBall, dt: Float) {
-        if (!b.moving()) return
+        if (!b.moving()) {
+            b.sz = 0f
+            return
+        }
+        if (b.sz != 0f) {
+            b.sz *= 1f - SZ_DECAY * dt
+            if (abs(b.sz) < 0.05f) b.sz = 0f
+        }
         val ux = b.vx - b.sy
         val uy = b.vy + b.sx
         val us = sqrt(ux * ux + uy * uy)
@@ -303,7 +319,7 @@ class PoolEngine {
             val sp = sqrt(b.vx * b.vx + b.vy * b.vy)
             val dec = rollDecel * t
             if (sp <= dec || sp < 0.05f) {
-                b.vx = 0f; b.vy = 0f; b.sx = 0f; b.sy = 0f
+                b.vx = 0f; b.vy = 0f; b.sx = 0f; b.sy = 0f; b.sz = 0f
             } else {
                 val f = (sp - dec) / sp
                 b.vx *= f
@@ -312,7 +328,7 @@ class PoolEngine {
                 b.sx = -b.vy
             }
         } else if (abs(b.vx) < 0.02f && abs(b.vy) < 0.02f && abs(b.sx) < 0.02f && abs(b.sy) < 0.02f) {
-            b.vx = 0f; b.vy = 0f; b.sx = 0f; b.sy = 0f
+            b.vx = 0f; b.vy = 0f; b.sx = 0f; b.sy = 0f; b.sz = 0f
         }
         b.x += b.vx * dt
         b.y += b.vy * dt
@@ -329,7 +345,7 @@ class PoolEngine {
                     b.potted = true
                     b.pocket = p
                     b.sinkT = 0f
-                    b.vx = 0f; b.vy = 0f; b.sx = 0f; b.sy = 0f
+                    b.vx = 0f; b.vy = 0f; b.sx = 0f; b.sy = 0f; b.sz = 0f
                     if (b.isCue) cueScratch = true else newlyPotted.add(b)
                     break
                 }
@@ -370,6 +386,23 @@ class PoolEngine {
                     a.vy += j2 * ny
                     b.vx -= j2 * nx
                     b.vy -= j2 * ny
+                    if (a.sz != 0f || b.sz != 0f) {
+                        // Ma sát tiếp tuyến giữa hai bi (do xoáy ngang): t = (-ny, nx), u = vận tốc trượt tại điểm chạm.
+                        val tx = -ny
+                        val ty = nx
+                        val u = (a.vx - b.vx) * tx + (a.vy - b.vy) * ty + a.sz + b.sz
+                        val au = abs(u)
+                        if (au > 1e-4f) {
+                            val jt = min(BALL_MU * j2, au / 7f)
+                            val s = if (u > 0f) 1f else -1f
+                            a.vx -= jt * s * tx
+                            a.vy -= jt * s * ty
+                            b.vx += jt * s * tx
+                            b.vy += jt * s * ty
+                            a.sz -= 2.5f * jt * s
+                            b.sz -= 2.5f * jt * s
+                        }
+                    }
                 }
                 val pen = (2f - d) * 0.5f + 0.0002f
                 a.x += nx * pen
@@ -387,18 +420,36 @@ class PoolEngine {
         val maxY = h - 1f
         if (b.x < 1f) {
             b.x = 1f
-            if (b.vx < 0f) { val e = restitution(b.vx); b.vx *= -e; b.sy *= -e }
+            if (b.vx < 0f) { val vn = -b.vx; val e = restitution(b.vx); b.vx *= -e; b.sy *= -e; wallEnglish(b, vn, e, WALL_LEFT) }
         } else if (b.x > maxX) {
             b.x = maxX
-            if (b.vx > 0f) { val e = restitution(b.vx); b.vx *= -e; b.sy *= -e }
+            if (b.vx > 0f) { val vn = b.vx; val e = restitution(b.vx); b.vx *= -e; b.sy *= -e; wallEnglish(b, vn, e, WALL_RIGHT) }
         }
         if (b.y < 1f) {
             b.y = 1f
-            if (b.vy < 0f) { val e = restitution(b.vy); b.vy *= -e; b.sx *= -e }
+            if (b.vy < 0f) { val vn = -b.vy; val e = restitution(b.vy); b.vy *= -e; b.sx *= -e; wallEnglish(b, vn, e, WALL_TOP) }
         } else if (b.y > maxY) {
             b.y = maxY
-            if (b.vy > 0f) { val e = restitution(b.vy); b.vy *= -e; b.sx *= -e }
+            if (b.vy > 0f) { val vn = b.vy; val e = restitution(b.vy); b.vy *= -e; b.sx *= -e; wallEnglish(b, vn, e, WALL_BOTTOM) }
         }
+    }
+
+    /**
+     * Ma sát giữa xoáy ngang và băng. Điểm bi chạm băng có vận tốc trượt u = vt -/+ sz (vt = vận tốc dọc băng):
+     * băng phải & băng trên: u = vt - sz; băng trái & băng dưới: u = vt + sz. Ma sát (hệ số [WALL_MU]) kéo u về 0,
+     * làm bi lệch dọc băng và làm giảm xoáy. Bi không có xoáy ngang thì không bị ảnh hưởng.
+     */
+    private fun wallEnglish(b: PoolBall, vn: Float, e: Float, wall: Int) {
+        if (b.sz == 0f) return
+        val sgn = if (wall == WALL_RIGHT || wall == WALL_TOP) 1f else -1f
+        val vt = if (wall == WALL_LEFT || wall == WALL_RIGHT) b.vy else b.vx
+        val u = vt - sgn * b.sz
+        val au = abs(u)
+        if (au < 1e-4f) return
+        val jt = min(WALL_MU * (1f + e) * vn, au / 3.5f)
+        val s = if (u > 0f) 1f else -1f
+        if (wall == WALL_LEFT || wall == WALL_RIGHT) b.vy -= jt * s else b.vx -= jt * s
+        b.sz += sgn * 2.5f * jt * s
     }
 
     // ------------------------------------------------------------------
@@ -409,7 +460,7 @@ class PoolEngine {
         val spot = findFreeSpot(w * 0.5f, h * HEAD_SPOT)
         cue.x = spot.first
         cue.y = spot.second
-        cue.vx = 0f; cue.vy = 0f; cue.sx = 0f; cue.sy = 0f
+        cue.vx = 0f; cue.vy = 0f; cue.sx = 0f; cue.sy = 0f; cue.sz = 0f
         cue.potted = false
         cue.pocket = -1
         cue.sinkT = 1f
@@ -454,69 +505,95 @@ class PoolEngine {
         const val STEP = 1f / 240f
         const val SINK_TIME = 0.22f
         const val HEAD_SPOT = 0.82f
-        /** Phần trên của sân dành cho khối bi (tỉ lệ theo chiều cao). */
-        const val RACK_REGION = 0.60f
-        const val MIN_GAP = 2.06f
-        const val MAX_GAP = 3.4f
-        /** Khoảng cách giữa các tâm bi dùng khi chọn cỡ bi (để các bi không dính chặt vào nhau). */
-        const val FIT_GAP = 2.5f
-        private const val RACK_TOP = 2.9f
 
-        private fun columnsFor(w: Float, gap: Float): Int {
-            val usable = w - 3.2f
-            return max(1, floor((usable - 2f - gap * 0.5f) / gap).toInt() + 1)
+        /** Khoảng cách tâm giữa hai bi cạnh nhau trong khối tam giác (2.0 = chạm nhau). */
+        const val TRI_GAP = 2.06f
+        private const val ROW = 0.8660254f
+
+        /** Ma sát bi-băng (xoáy ngang), bi-bi, và tốc độ tắt dần của xoáy ngang trên nỉ (1/giây). */
+        const val WALL_MU = 0.2f
+        const val BALL_MU = 0.06f
+        const val SZ_DECAY = 0.9f
+
+        private const val WALL_LEFT = 0
+        private const val WALL_RIGHT = 1
+        private const val WALL_TOP = 2
+        private const val WALL_BOTTOM = 3
+
+        /** Số hàng của khối tam giác chứa [n] bi (hàng k có k bi). */
+        fun triRows(n: Int): Int {
+            if (n <= 0) return 0
+            var k = 1
+            while (k * (k + 1) / 2 < n) k++
+            return k
         }
 
-        /** Vị trí các bi trong khối xếp lục giác (từ trên xuống dưới), khoảng cách tâm = [gap]. */
-        fun rackPositions(n: Int, w: Float, gap: Float): List<Pair<Float, Float>> {
-            val out = ArrayList<Pair<Float, Float>>(n)
+        /** Chiều rộng khối tam giác (tính cả bán kính hai bi ngoài cùng). */
+        fun rackWidth(n: Int, gap: Float = TRI_GAP): Float =
+            if (n <= 0) 0f else (triRows(n) - 1) * gap + 2f
+
+        /** Khoảng cách theo trục y giữa tâm bi đỉnh và tâm hàng đáy. */
+        fun rackSpan(n: Int, gap: Float = TRI_GAP): Float =
+            if (n <= 0) 0f else (triRows(n) - 1) * gap * ROW
+
+        /** Toạ độ y của bi ở ĐỈNH tam giác (đỉnh là phần thấp nhất, gần bi trắng nhất). */
+        fun apexY(n: Int, h: Float, gap: Float = TRI_GAP): Float =
+            min(0.5f * h, max(0.30f * h, rackSpan(n, gap) + 3.6f))
+
+        /**
+         * Vị trí các bi trong khối tam giác, phần tử 0 = bi đỉnh, rồi lần lượt từng hàng 2, 3, 4... bi.
+         * Hàng đáy thiếu bi thì được căn giữa nhưng vẫn nằm đúng ô lưới (không chồng lên hàng trên).
+         */
+        fun rackPositions(n: Int, w: Float, h: Float, gap: Float = TRI_GAP): List<Pair<Float, Float>> {
+            val out = ArrayList<Pair<Float, Float>>(maxOf(n, 0))
             if (n <= 0) return out
-            val row = gap * 0.8660254f
-            val cols = columnsFor(w, gap)
-            val rows = (n + cols - 1) / cols
-            val fullW = (cols - 1) * gap + 2f + (if (rows > 1) gap * 0.5f else 0f)
-            val x0 = (w - fullW) * 0.5f + 1f
+            val k = triRows(n)
+            val rowH = gap * ROW
+            val ay = apexY(n, h, gap)
+            val cx = w * 0.5f
             var placed = 0
-            for (r in 0 until rows) {
-                val inRow = min(cols, n - placed)
-                val offset = if (r % 2 == 1) gap * 0.5f else 0f
-                val shift = (cols - inRow) * gap * 0.5f
+            for (r in 0 until k) {
+                val inRow = min(r + 1, n - placed)
+                val j0 = if (inRow < r + 1) (r + 1 - inRow) / 2 else 0
+                val y = ay - r * rowH
                 for (c in 0 until inRow) {
-                    out.add(Pair(x0 + offset + shift + c * gap, RACK_TOP + r * row))
+                    out.add(Pair(cx + (j0 + c - r * 0.5f) * gap, y))
                 }
                 placed += inRow
             }
             return out
         }
 
-        /** Toạ độ y đáy khối xếp (tâm hàng cuối + bán kính). */
-        fun rackBottom(n: Int, w: Float, gap: Float): Float {
-            if (n <= 0) return 0f
-            val cols = columnsFor(w, gap)
-            val rows = (n + cols - 1) / cols
-            return RACK_TOP + (rows - 1) * gap * 0.8660254f + 1f
-        }
+        /** Trần bán kính bi theo số app: tới 16 app giữ cỡ lớn nhất, nhiều hơn thì nhỏ dần (100 app ≈ nhỏ hơn 4 lần). */
+        fun radiusCap(n: Int, rMax: Float): Float =
+            if (n <= 16) rMax else rMax * (16f / n).pow(0.8f)
 
-        /** Khoảng cách xếp lớn nhất (tối đa [MAX_GAP]) mà khối bi vẫn nằm gọn trong phần trên của sân. */
-        fun spacingFor(n: Int, w: Float, h: Float): Float {
-            var g = MAX_GAP
-            while (g > MIN_GAP) {
-                if (rackBottom(n, w, g) <= h * RACK_REGION) return g
-                g -= 0.04f
-            }
-            return MIN_GAP
-        }
+        /** Độ dày viền bàn (px) không tăng/giảm theo cỡ bi quá nhiều để bàn vẫn đủ rộng khi bi rất nhỏ. */
+        fun railFor(r: Float, railMin: Float, railMax: Float): Float = (1.8f * r).coerceIn(railMin, railMax)
+
+        /** Bán kính vòng bắt của lỗ góc / lỗ giữa (đơn vị bán kính bi), có mức tối thiểu theo px để lỗ vẫn dễ trúng khi bi nhỏ. */
+        fun cornerCapFor(r: Float, minPx: Float): Float = max(2.2f, minPx / r)
+        fun sideCapFor(r: Float, minPx: Float): Float = max(2.0f, minPx * 0.9f / r)
 
         /**
-         * Chọn bán kính bi lớn nhất (cùng đơn vị với bàn) sao cho khối bi nằm gọn ở phần trên của sân,
-         * chừa chỗ phía dưới để đánh. Viền bàn dày [railK] * bán kính mỗi bên.
+         * Chọn bán kính bi (px) lớn nhất không vượt [radiusCap] sao cho khối tam giác nằm gọn: vừa bề ngang
+         * (chừa chỗ cho lỗ góc) và chỉ chiếm phần trên của sân, chừa chỗ phía dưới để đánh.
          */
-        fun fitRadius(tableW: Float, tableH: Float, n: Int, rMin: Float, rMax: Float, railK: Float = 1.8f): Float {
-            var r = rMax
+        fun fitRadius(
+            tableW: Float, tableH: Float, n: Int,
+            rMin: Float, rMax: Float,
+            railMin: Float, railMax: Float, cornerMinPx: Float
+        ): Float {
+            var r = max(rMin, min(rMax, radiusCap(n, rMax)))
+            if (n <= 0) return r
+            val rackW = rackWidth(n)
+            val span = rackSpan(n)
             while (r > rMin) {
-                val wU = (tableW - 2f * railK * r) / r
-                val hU = (tableH - 2f * railK * r) / r
-                if (n <= 0 || rackBottom(n, wU, FIT_GAP) <= hU * RACK_REGION) return r
+                val rail = railFor(r, railMin, railMax)
+                val wU = (tableW - 2f * rail) / r
+                val hU = (tableH - 2f * rail) / r
+                val capC = cornerCapFor(r, cornerMinPx)
+                if (rackW + 2f * (capC + 0.6f) <= wU && span + 3.6f <= 0.46f * hU) return r
                 r -= 0.25f
             }
             return rMin

@@ -5,23 +5,31 @@ trên máy là một viên bi (icon app cắt tròn), vật lý mô phỏng như
 
 ## Cách chơi
 
-- **Ngắm**: chạm hoặc kéo trên bàn. Đường ngắm cho thấy điểm chạm đầu tiên, hướng bi bị đánh bay đi (vàng)
+- **Ngắm**: **kéo ngang** trên bàn để xoay hướng ngắm (kéo sang phải = xoay phải). Chạm đâu cũng không còn đặt
+  hướng ngắm; chỉ kéo theo quãng đường. Đường ngắm cho thấy điểm chạm đầu tiên, hướng bi bị đánh bay đi (vàng)
   và hướng bi trắng lệch sau va chạm (xanh).
-- **Thanh KÉO NHẸ**: chỉnh xoáy bi trắng. Trái = *kéo* (bi trắng lùi lại sau va chạm), giữa = đánh thẳng,
-  phải = *đẩy* (bi trắng chạy theo).
+- **Thanh KÉO NHẸ**: cũng kéo ngang trái / phải nhưng chỉ xoay **cực nhỏ** (~0.03° mỗi dp), để tinh chỉnh sau khi
+  đã ngắm thô. Thước vạch cuộn theo ngón tay, đang kéo hiện góc đã chỉnh thêm.
+- **Nút hình bi (vị trí đánh)**: kéo chấm đỏ trên viên bi trắng. Lên = *đẩy* (bi trắng chạy theo), xuống = *kéo*
+  (bi trắng lùi lại sau va chạm), trái / phải = *xoáy ngang* (effet: bi rẽ khi chạm băng, và "ném" nhẹ bi bị đánh).
+  Chạm gần tâm để về đánh giữa.
 - **Thanh LỰC**: chạm / kéo ngang để chọn lực, **thả tay là đánh** (gậy kéo lùi theo lực). Kéo ra xa theo chiều
   dọc rồi thả để huỷ cú đánh.
 - **Ô riêng**: bi rơi vào lỗ không biến mất mà vào dãy ô bên dưới bàn. Chạm ô để mở app, giữ ô để trả bi về bàn.
 - Giữ ngón tay lên một viên bi trên bàn để mở thẳng app đó.
 - Nút bên phải: tìm kiếm (Spotlight), xếp lại bàn, cài đặt (bộ biểu tượng, ẩn app...).
-- Bi trắng rơi lỗ sẽ tự hồi sinh ở đầu bàn. App dùng nhiều nhất được xếp ở hàng gần bi trắng nhất.
+- Bi trắng rơi lỗ sẽ tự hồi sinh ở đầu bàn.
+- **Xếp bi hình tam giác**, đỉnh quay về phía bi trắng; app dùng nhiều nhất ở đỉnh, các hàng sau theo thứ tự dùng giảm dần.
+- **Càng nhiều app, bi càng nhỏ**: tới 16 app giữ cỡ lớn nhất (bán kính 22dp), nhiều hơn thì nhỏ dần
+  (~14dp với 27 app, ~10dp với 40, ~5dp với 100 app). Viền bàn và lỗ có kích thước tối thiểu theo dp nên lỗ vẫn dễ trúng.
 
 ## Vật lý (`PoolEngine.kt`)
 
 Thuần Kotlin, không phụ thuộc Android. Bi có vận tốc và xoáy; ma sát trượt kéo bi về trạng thái lăn
-(nên cú kéo / đẩy hoạt động đúng như thật), va chạm bi–bi đàn hồi ~0.96, va băng có hao hụt theo tốc độ,
+(nên cú kéo / đẩy hoạt động đúng như thật), va chạm bi–bi đàn hồi ~0.96 kèm ma sát tiếp tuyến nhỏ khi có xoáy ngang,
+va băng có hao hụt theo tốc độ và ma sát với xoáy ngang (đánh bên phải thì sau khi chạm băng bi rẽ sang phải),
 6 lỗ (4 góc + 2 giữa). Các hằng số (`maxSpeed`, `rollDecel`, `slideDecel`, `ballRestitution`,
-`cushionRestitution`) chỉnh ở đầu class `PoolEngine`.
+`cushionRestitution`, `WALL_MU`, `BALL_MU`) chỉnh trong `PoolEngine`.
 
 ## Build và ký APK
 
