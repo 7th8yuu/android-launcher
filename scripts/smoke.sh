@@ -128,8 +128,9 @@ tap_text "Cài đặt"; sleep 2; shot 07_settings
 adb shell input keyevent KEYCODE_BACK; sleep 2; shot 07b_settings_back
 tap_text "Xếp lại bàn"; sleep 2; shot 08_rerack
 
-# 5) Mở ứng dụng bằng cách giữ ngón tay lên một viên bi (icon phóng to) rồi quay lại
-adb shell input swipe $((W / 2)) $((TBL_TOP + TBL_H * 34 / 100)) $((W / 2)) $((TBL_TOP + TBL_H * 34 / 100)) 900
+# 5) Mở ứng dụng bằng cách chạm / đặt ngón tay lên một viên bi rồi nhấc tay (icon phóng to) rồi quay lại
+adb shell input swipe $((W / 2)) $((TBL_TOP + TBL_H * 34 / 100)) $((W / 2)) $((TBL_TOP + TBL_H * 34 / 100)) 1800 &   # đặt tay lên bi: hiện tên
+sleep 1.0; shot 09_peek_label; wait                                                                                   # nhấc tay: mở app
 sleep 0.3; shot 09_launching_a
 sleep 3; shot 09_launching_b
 adb shell input keyevent KEYCODE_HOME

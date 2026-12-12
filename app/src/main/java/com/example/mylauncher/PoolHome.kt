@@ -138,6 +138,9 @@ class PoolGame(private val s: LauncherState) {
     var fineDelta by mutableFloatStateOf(0f)
     var fineActive by mutableStateOf(false)
 
+    /** App đang bị ngón tay đặt lên trên bàn (hiện tên, thả tay là mở). */
+    var peekKey by mutableStateOf<String?>(null)
+
     /** Đã từng xoay hướng ngắm chưa (ẩn dòng gợi ý). */
     var aimTouched by mutableStateOf(false)
     var running by mutableStateOf(false)
@@ -197,8 +200,11 @@ class PoolGame(private val s: LauncherState) {
         recomputeAim()
     }
 
-    /** Kéo ngang trên bàn: [dxDp] dp → xoay thô. */
-    fun coarseDrag(dxDp: Float) = nudgeAim(dxDp * COARSE_RAD_PER_DP)
+    /** Kéo ngang trên bàn: [dxDp] dp → xoay thô. Kéo chậm thì mịn hơn, kéo nhanh thì xoay nhiều hơn. */
+    fun coarseDrag(dxDp: Float) {
+        val k = COARSE_RAD_PER_DP * (0.7f + 0.5f * min(abs(dxDp), 6f) / 6f * 1.2f)
+        nudgeAim(dxDp * k)
+    }
 
     /** Thanh KÉO NHẸ: [dxDp] dp → xoay cực nhỏ. */
     fun fineDrag(dxDp: Float) {
@@ -275,6 +281,15 @@ class PoolGame(private val s: LauncherState) {
         recomputeAim()
     }
 
+    /** Đặt ngón tay lên bi [key] (hoặc nhấc đi nếu null): hiện tên app. */
+    fun peek(key: String?) {
+        if (peekKey != key) {
+            peekKey = key
+            if (key != null) haptic(HapticFeedbackConstants.CLOCK_TICK)
+            frame++
+        }
+    }
+
     fun openFromTable(b: PoolBall, rPx: Float, rail: Float, minHalfPx: Float) {
         val k = b.key ?: return
         val app = s.byKey[k] ?: return
@@ -289,10 +304,10 @@ class PoolGame(private val s: LauncherState) {
         const val PI_F = 3.1415927f
 
         /** Xoay hướng ngắm khi kéo ngang trên bàn: radian cho mỗi dp. */
-        const val COARSE_RAD_PER_DP = 0.006f
+        const val COARSE_RAD_PER_DP = 0.0065f
 
-        /** Thanh KÉO NHẸ: radian cho mỗi dp (nhỏ hơn ~12 lần so với kéo trên bàn). */
-        const val FINE_RAD_PER_DP = 0.0005f
+        /** Thanh KÉO NHẸ: radian cho mỗi dp (nhỏ hơn ~9 lần so với kéo trên bàn). */
+        const val FINE_RAD_PER_DP = 0.0007f
 
         /** Vị trí đánh: lệch tối đa khỏi tâm bi (tỉ lệ bán kính bi) và vùng chết quanh tâm. */
         const val TIP_MAX = 0.85f
@@ -309,7 +324,7 @@ private fun tableGeo(tw: Float, th: Float, n: Int, d: Float): TableGeo {
     val railMin = 13f * d
     val railMax = 26f * d
     val pocketMin = 17f * d
-    val r = PoolEngine.fitRadius(tw, th, n, 3.5f * d, 22f * d, railMin, railMax, pocketMin)
+    val r = PoolEngine.fitRadius(tw, th, n, 4.5f * d, 22f * d, railMin, railMax, pocketMin)
     val rail = PoolEngine.railFor(r, railMin, railMax)
     return TableGeo(
         r, rail, (tw - 2f * rail) / r, (th - 2f * rail) / r,
@@ -335,7 +350,7 @@ fun PoolHome(s: LauncherState) {
             val totalW = constraints.maxWidth.toFloat()
             val totalH = constraints.maxHeight.toFloat()
             val margin = 6f * dens.density
-            val panelMin = 138f * dens.density
+            val panelMin = 144f * dens.density
             var tw = totalW - 2f * margin
             var th = tw * 16f / 9f
             if (th > totalH - panelMin) {
@@ -419,14 +434,34 @@ private fun PoolTable(s: LauncherState, game: PoolGame, tw: Float, th: Float, mo
             .clipToBounds()
             .onGloballyPositioned { game.origin = it.positionInWindow() }
             .pointerInput(rPx, rail) {
-                // Giữ ngón tay lên một viên bi để mở app. Chạm không còn đặt hướng ngắm.
-                detectTapGestures(
-                    onLongPress = { o ->
-                        val reach = max(2.3f, 20f * density / rPx)
-                        val b = game.engine.ballAt((o.x - rail) / rPx, (o.y - rail) / rPx, reach)
-                        if (b != null) game.openFromTable(b, rPx, rail, 14f * density)
+                // Đặt ngón tay lên một viên bi: hiện tên app; nhấc tay (không kéo) thì MỞ app đó.
+                // Chạm không còn đặt hướng ngắm nên chạm bi để mở app không bao giờ làm lệch đường ngắm.
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val reach = max(2.2f, 18f * density / rPx)
+                    val hit = game.engine.ballAt((down.position.x - rail) / rPx, (down.position.y - rail) / rPx, reach)
+                    game.peek(hit?.key)
+                    val slop = viewConfiguration.touchSlop
+                    var moved = false
+                    var opened = false
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!moved && (ch.position - down.position).getDistance() > slop) {
+                            moved = true
+                            game.peek(null)
+                        }
+                        if (!ch.pressed) {
+                            if (!moved && hit != null && !game.running) {
+                                opened = true
+                                game.peek(null)
+                                game.openFromTable(hit, rPx, rail, 14f * density)
+                            }
+                            break
+                        }
                     }
-                )
+                    if (!opened) game.peek(null)
+                }
             }
             .pointerInput(Unit) {
                 // Kéo NGANG = xoay hướng ngắm theo quãng đường kéo (tương đối), không phụ thuộc chạm ở đâu.
@@ -457,8 +492,8 @@ private fun PoolTable(s: LauncherState, game: PoolGame, tw: Float, th: Float, mo
         }
 
         // Tên ứng dụng của viên bi đang được ngắm.
-        val key = game.aimHitKey
-        val label = if (key != null && !game.running) s.byKey[key]?.label else null
+        val key = game.peekKey ?: game.aimHitKey
+        val label = if (key != null && (game.peekKey != null || !game.running)) s.byKey[key]?.label else null
         if (key != null && label != null) {
             val boxW = 140.dp
             Box(
@@ -630,6 +665,18 @@ private fun BallsLayer(game: PoolGame, rPx: Float, rail: Float) {
             }
         }
 
+        // vòng sáng quanh app đang bị ngón tay đặt lên
+        val pk = game.peekKey
+        if (pk != null) {
+            val pb = eng.ballByKey(pk)
+            if (pb != null && !pb.potted) {
+                val px = rail + pb.x * rPx
+                val py = rail + pb.y * rPx
+                drawCircle(Color(0x55FFD54F), radius = max(rPx * 1.9f, 11f * d), center = Offset(px, py))
+                drawCircle(Color(0xFFFFD54F), radius = max(rPx * 1.25f, 7f * d), center = Offset(px, py), style = Stroke(width = 2f * d))
+            }
+        }
+
         // đường ngắm + gậy
         val cue = eng.cue
         if (!game.running && !cue.potted) {
@@ -713,11 +760,11 @@ private fun PoolPanel(s: LauncherState, game: PoolGame, modifier: Modifier) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .height(46.dp),
+                    .height(52.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SpinBall(game, Modifier.size(46.dp))
+                SpinBall(game, Modifier.size(52.dp))
                 PowerBar(game, Modifier.weight(1.35f).fillMaxHeight())
                 FineAimBar(game, Modifier.weight(1f).fillMaxHeight())
             }

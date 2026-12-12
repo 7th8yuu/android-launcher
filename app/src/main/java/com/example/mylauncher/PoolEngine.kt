@@ -34,6 +34,8 @@ class PoolBall(val id: Int, val key: String?) {
     var sy = 0f
     /** Xoáy ngang (quanh trục thẳng đứng) dạng tốc độ bề mặt. > 0 = ngược chiều kim đồng hồ trên màn hình = đánh bên PHẢI. */
     var sz = 0f
+    /** Khối lượng tương đối (bi app = 1). Bi trắng nặng hơn một chút để cú phá khối bi lớn vẫn bung ra được. */
+    var mass = 1f
     var potted = false
     var pocket = -1
     /** 0..1: hoạt ảnh rơi xuống lỗ (1 = xong). */
@@ -50,7 +52,7 @@ class AimResult {
     /** Hướng bay của bi bị đánh (đơn vị). */
     var tx = 0f
     var ty = 0f
-    /** Hướng bi trắng lệch đi sau va chạm (đơn vị, bi trắng đánh trơn không xoáy). */
+    /** Hướng bi trắng đi tiếp sau va chạm (đơn vị, bi trắng đánh trơn không xoáy). */
     var cx = 0f
     var cy = 0f
     var dist = 0f
@@ -76,7 +78,12 @@ class PoolEngine {
         private set
 
     // ---- Thông số vật lý (đơn vị: bán kính bi / giây) ----
+    /** Khối lượng bi trắng khi đánh hết lực (cú phá); lực thấp hơn thì bi trắng nặng bằng bi app. */
+    var cueMass = 2.5f
     var maxSpeed = 105f
+    var breakBoost = 160f
+    /** Độ mạnh xoáy kéo/đẩy khi đánh lệch tối đa (tỉ lệ với tốc độ bi). */
+    var spinGain = 1.25f
     var rollDecel = 15f
     var slideDecel = 130f
     var ballRestitution = 0.96f
@@ -185,7 +192,8 @@ class PoolEngine {
     fun shoot(angle: Float, power: Float, draw: Float, side: Float = 0f) {
         if (cue.potted || anyMoving()) return
         val p = power.coerceIn(0f, 1f)
-        val speed = maxSpeed * p.pow(1.3f)
+        val speed = speedFor(p)
+        cue.mass = 1f + (cueMass - 1f) * breakZone(p)
         val dx = cos(angle)
         val dy = sin(angle)
         cue.vx = dx * speed
@@ -193,11 +201,23 @@ class PoolEngine {
         // Đánh ở độ cao b = 0.5 * draw bán kính: omega*R = 2.5 * b * v (chiều lăn thuận khi b > 0)
         // Xoáy tính theo tốc độ tham chiếu (có đáy nhỏ) để đánh nhẹ mà kéo/đẩy vẫn thấy tác dụng.
         val ref = max(speed, 0.25f * maxSpeed * min(1f, p * 6f))
-        val k = 1.25f * draw.coerceIn(-1f, 1f)
+        val k = spinGain * draw.coerceIn(-1f, 1f)
         cue.sx = -k * dy * ref
         cue.sy = k * dx * ref
-        cue.sz = side.coerceIn(-1f, 1f) * ref
+        cue.sz = side.coerceIn(-1f, 1f) * ref * (spinGain / 1.25f)
     }
+
+    /** 0 khi lực <= 0.7, tăng mượt lên 1 ở lực tối đa: "vùng phá" ở cuối thanh lực. */
+    fun breakZone(p: Float): Float {
+        val t = ((p - 0.7f) / 0.3f).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
+    /**
+     * Tốc độ bi trắng theo lực 0..1. Tới 70% lực là đường cong êm, bi trắng nặng như mọi bi (kéo / đẩy / dừng đúng như thật).
+     * 30% cuối (vùng đỏ) là cú PHÁ: cộng thêm [breakBoost] và bi trắng nặng dần lên [cueMass] để khối nhiều bi bung ra.
+     */
+    fun speedFor(p: Float): Float = maxSpeed * p.pow(1.3f) + breakBoost * breakZone(p)
 
     /** Dự đoán điểm chạm đầu tiên của bi trắng theo hướng [angle]. */
     fun predict(angle: Float, out: AimResult): AimResult {
@@ -237,8 +257,11 @@ class PoolEngine {
             if (l > 1e-6f) { nx /= l; ny /= l }
             out.tx = nx
             out.ty = ny
-            var qx = dx - (dx * nx + dy * ny) * nx
-            var qy = dy - (dx * nx + dy * ny) * ny
+            // Bi trắng đánh thường nặng bằng bi app: v' = d - (1+e)/2·(d·n)·n (gần như đi theo tiếp tuyến)
+            val dn = dx * nx + dy * ny
+            val k = (1f + ballRestitution) * 0.5f   // bi trắng bình thường nặng bằng bi app (cú phá nặng hơn, bỏ qua)
+            var qx = dx - k * dn * nx
+            var qy = dy - k * dn * ny
             val ql = sqrt(qx * qx + qy * qy)
             if (ql > 1e-4f) { qx /= ql; qy /= ql } else { qx = 0f; qy = 0f }
             out.cx = qx
@@ -379,13 +402,15 @@ class PoolEngine {
                     nx = dx / d
                     ny = dy / d
                 }
+                val ima = 1f / a.mass
+                val imb = 1f / b.mass
                 val rel = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny
                 if (rel < 0f) {
-                    val j2 = -(1f + ballRestitution) * 0.5f * rel
-                    a.vx += j2 * nx
-                    a.vy += j2 * ny
-                    b.vx -= j2 * nx
-                    b.vy -= j2 * ny
+                    val jn = -(1f + ballRestitution) * rel / (ima + imb)
+                    a.vx += jn * ima * nx
+                    a.vy += jn * ima * ny
+                    b.vx -= jn * imb * nx
+                    b.vy -= jn * imb * ny
                     if (a.sz != 0f || b.sz != 0f) {
                         // Ma sát tiếp tuyến giữa hai bi (do xoáy ngang): t = (-ny, nx), u = vận tốc trượt tại điểm chạm.
                         val tx = -ny
@@ -393,22 +418,24 @@ class PoolEngine {
                         val u = (a.vx - b.vx) * tx + (a.vy - b.vy) * ty + a.sz + b.sz
                         val au = abs(u)
                         if (au > 1e-4f) {
-                            val jt = min(BALL_MU * j2, au / 7f)
+                            val jt = min(BALL_MU * jn, au / (3.5f * (ima + imb)))
                             val s = if (u > 0f) 1f else -1f
-                            a.vx -= jt * s * tx
-                            a.vy -= jt * s * ty
-                            b.vx += jt * s * tx
-                            b.vy += jt * s * ty
-                            a.sz -= 2.5f * jt * s
-                            b.sz -= 2.5f * jt * s
+                            a.vx -= jt * s * tx * ima
+                            a.vy -= jt * s * ty * ima
+                            b.vx += jt * s * tx * imb
+                            b.vy += jt * s * ty * imb
+                            a.sz -= 2.5f * jt * s * ima
+                            b.sz -= 2.5f * jt * s * imb
                         }
                     }
                 }
-                val pen = (2f - d) * 0.5f + 0.0002f
-                a.x += nx * pen
-                a.y += ny * pen
-                b.x -= nx * pen
-                b.y -= ny * pen
+                // Tách hai bi chồng nhau: bi nhẹ bị đẩy nhiều hơn.
+                val pen = (2f - d) + 0.0004f
+                val wa = imb / (ima + imb)
+                a.x += nx * pen * wa
+                a.y += ny * pen * wa
+                b.x -= nx * pen * (1f - wa)
+                b.y -= ny * pen * (1f - wa)
             }
         }
     }
@@ -564,9 +591,9 @@ class PoolEngine {
             return out
         }
 
-        /** Trần bán kính bi theo số app: tới 16 app giữ cỡ lớn nhất, nhiều hơn thì nhỏ dần (100 app ≈ nhỏ hơn 4 lần). */
+        /** Trần bán kính bi theo số app: tới 16 app giữ cỡ lớn nhất, nhiều hơn thì nhỏ dần (~15dp với 27 app, ~7dp với 90-100 app). */
         fun radiusCap(n: Int, rMax: Float): Float =
-            if (n <= 16) rMax else rMax * (16f / n).pow(0.8f)
+            if (n <= 16) rMax else rMax * (16f / n).pow(0.65f)
 
         /** Độ dày viền bàn (px) không tăng/giảm theo cỡ bi quá nhiều để bàn vẫn đủ rộng khi bi rất nhỏ. */
         fun railFor(r: Float, railMin: Float, railMax: Float): Float = (1.8f * r).coerceIn(railMin, railMax)
